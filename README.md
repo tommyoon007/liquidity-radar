@@ -20,7 +20,9 @@
 ## 자동 갱신
 - GitHub Actions `.github/workflows/update.yml`
   - 매일 08:30 KST (`30 23 * * *` UTC) + `workflow_dispatch`
-  - `python3 collect.py` → `data/liquidity.json` 커밋 → GitHub Pages 자동 배포
+  - `python3 collect.py` → `data/liquidity.json` 커밋 → `main`·`gh-pages` 푸시 → GitHub Pages 자동 배포
+- GitHub Pages는 `gh-pages` 브랜치(root)에서 배포됩니다. `main`과 `gh-pages` 내용은 같습니다.
+- 참고: 유동성 지표(Shadow v2 백테스트 2014~2026)는 기존 앱 점수식에 넣지 않고 참고 배지용으로만 씁니다.
 
 ## 파일
 - `index.html` · `style.css` · `app.js` · `sw.js` · `manifest.json` · `icon-192.png` · `icon-512.png`
