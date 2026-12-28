@@ -31,5 +31,5 @@ jobs:
           else
             git commit -m "chore: update liquidity data ($(date -u +%Y-%m-%dT%H:%MZ))"
             git push origin HEAD:main
-            git push origin HEAD:gh-pages
+            
           fi
