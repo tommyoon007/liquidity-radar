@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07101f">
+  <meta name="description" content="미국 화폐 유동성 일일 점검 대시보드 — 순유동성·M2·TGA·역레포·지급준비금·SOFR−IORB">
+  <title>💧 유동성 레이더</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <div id="app" aria-live="polite">
+    <div class="loading">데이터를 불러오는 중…</div>
+  </div>
+  <script>window.__LR_MODE__ = "web";</script>
+  <script src="app.js?v=1"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("./sw.js").catch(function () {});
+      });
+    }
+  </script>
+</body>
+</html>
