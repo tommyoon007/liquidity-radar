@@ -33,7 +33,13 @@ UA = (
     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36 liquidity-radar/1.0"
 )
 
-FRED_IDS = ["WALCL", "WTREGEN", "RRPONTSYD", "M2SL", "WRESBAL", "SOFR", "IORB"]
+FRED_IDS = ["WALCL", "WTREGEN", "RRPONTSYD", "M2SL", "WRESBAL", "SOFR", "IORB", "IOER", "USREC"]
+
+# 시계열은 공식 시작일부터 전체 구간을 수집한다(가짜·보간 값 없음).
+# JSON 경량화를 위한 다운샘플 구간(최근 1년은 원본 해상도 유지)
+KEEP_FULL_DAYS = 365
+KEEP_WEEKLY_DAYS = 1095  # 1~3년: 주간 말일(실제 관측값)
+# 3년 초과: 월간 말일(실제 관측값)
 
 NYFED_SOFR = "https://markets.newyorkfed.org/api/rates/secured/sofr/last/5.json"
 NYFED_EFFR = "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/5.json"
@@ -144,6 +150,7 @@ def build(payload: dict, old: dict | None) -> dict:
     """payload: series_id → list[(date, value)] 또는 NY Fed 원자료"""
     errors: list[str] = []
     fred: dict[str, list[tuple[str, float]]] = payload["fred"]
+    now = datetime.now(KST)
 
     walcl = fred["WALCL"]
     wtreg = fred["WTREGEN"]
@@ -152,6 +159,24 @@ def build(payload: dict, old: dict | None) -> dict:
     wresbal = fred["WRESBAL"]
     sofr = fred["SOFR"]
     iorb = fred["IORB"]
+    ioer = fred.get("IOER") or []
+    usrec = fred.get("USREC") or []
+
+    # NBER 공식 경기침체 구간(FRED USREC 월간 0/1 → 연속 1 구간 [시작 YYYY-MM, 끝 YYYY-MM])
+    recessions: list[list[str]] = []
+    _cur: list[str] | None = None
+    for d, v in usrec:
+        ym = d[:7]
+        if v >= 0.5:
+            if _cur is None:
+                _cur = [ym, ym]
+            else:
+                _cur[1] = ym
+        elif _cur is not None:
+            recessions.append(_cur)
+            _cur = None
+    if _cur is not None:
+        recessions.append(_cur)
 
     # ── 순유동성 = WALCL(주간) − WTREGEN(주간 평균 TGA) − ON RRP(같은 날 또는 직전)
     def rrp_on(d: str) -> float:
@@ -170,10 +195,11 @@ def build(payload: dict, old: dict | None) -> dict:
         return ans
 
     wt_map = dict(wtreg)
-    walcl_cut = (date_of(walcl[-1][0]) - timedelta(days=1100)).strftime("%Y-%m-%d")
+    first_rrp = rrp[0][0] if rrp else "9999-99-99"
+    # 전체 공식 구간(세 계열 모두 존재하는 날부터)
     net_series: list[tuple[str, float]] = []
     for d, v in walcl:
-        if d < walcl_cut or d not in wt_map:
+        if d not in wt_map or d < first_rrp:
             continue
         net_b = v / 1000.0 - wt_map[d] / 1000.0 - rrp_on(d)
         net_series.append((d, net_b))
@@ -210,8 +236,7 @@ def build(payload: dict, old: dict | None) -> dict:
         pd_ = f"{yy - 1:04d}-{mm:02d}-01"
         if pd_ in m2_by_date and m2_by_date[pd_] > 0:
             m2_yoy_series.append((d, (v / m2_by_date[pd_] - 1.0) * 100.0))
-    m2_series_cut = (date_of(m2_latest_date) - timedelta(days=800)).strftime("%Y-%m-%d")
-    m2_yoy_series = [(d, round(v, 2)) for d, v in m2_yoy_series if d >= m2_series_cut]
+    m2_yoy_series = [(d, round(v, 2)) for d, v in m2_yoy_series]
 
     if m2_yoy is None:
         errors.append("M2 YoY: 전년 동월 값 없음")
@@ -280,8 +305,7 @@ def build(payload: dict, old: dict | None) -> dict:
     rrp_level = level_from_score(rrp_score)
     rrp_warning = rrp_val < 50.0
 
-    rrp_cut = (date_of(rrp_date) - timedelta(days=731)).strftime("%Y-%m-%d")
-    rrp_series = [(d, round(v, 3)) for d, v in rrp_vals if d >= rrp_cut]
+    rrp_series = [(d, round(v, 3)) for d, v in rrp_vals]
 
     # ── 은행 지급준비금 (WRESBAL, $M → $B/$T) — $3T 경계선
     res_date, res_val = wresbal[-1]  # $M
@@ -299,11 +323,19 @@ def build(payload: dict, old: dict | None) -> dict:
     res_below_3t = res_t < 3.0
 
     # ── SOFR − IORB 스프레드 (bp)
+    # IORB 출시(2021-07-29) 이전 구간은 같은 정책금리인 FRED IOER(2008-10-09~2021-07-28)로 연결.
+    # 어느 쪽도 없는 날은 건너뛴다(보간·가짜 값 없음).
     iorb_map = dict(iorb)
+    ioer_map = dict(ioer)
     spread_series: list[tuple[str, float]] = []
+    ioer_used_until = None
     for d, s in sofr:
         if d in iorb_map:
             spread_series.append((d, round((s - iorb_map[d]) * 100.0, 2)))
+        elif d in ioer_map:
+            spread_series.append((d, round((s - ioer_map[d]) * 100.0, 2)))
+            if ioer_used_until is None or d > ioer_used_until:
+                ioer_used_until = d
     if not spread_series:
         raise RuntimeError("SOFR-IORB series empty")
     sp_date, sp_bp = spread_series[-1]
@@ -335,8 +367,7 @@ def build(payload: dict, old: dict | None) -> dict:
         sp_score = clamp(sp_score - 10.0)
     sp_level = level_from_score(sp_score)
 
-    sp_cut = (date_of(sp_date) - timedelta(days=731)).strftime("%Y-%m-%d")
-    sp_series = [(d, v) for d, v in spread_series if d >= sp_cut]
+    sp_series = list(spread_series)
 
     # ── 종합 점수
     weights = {
@@ -361,7 +392,6 @@ def build(payload: dict, old: dict | None) -> dict:
     overall_level = level_from_score(overall_score)
 
     # ── 신선도
-    now = datetime.now(KST)
     today = now.strftime("%Y-%m-%d")
 
     def fresh(as_of: str | None, tol: int) -> dict:
@@ -497,7 +527,7 @@ def build(payload: dict, old: dict | None) -> dict:
             "score": r1(sp_score),
             "level": sp_level,
             "level_label": LEVEL_LABEL[sp_level],
-            "source": "NY Fed Markets API (SOFR·EFFR·SRF) · Fed (IORB · FRED)",
+            "source": "NY Fed Markets API (SOFR·EFFR·SRF) · Fed (IORB · FRED)" + (" · 2021-07 이전 IOER 대체" if ioer_used_until else ""),
             "as_of": sp_f["as_of"],
             "age_days": sp_f["age_days"],
             "stale": sp_f["stale"],
@@ -511,16 +541,70 @@ def build(payload: dict, old: dict | None) -> dict:
     overall_label = LEVEL_NAME[overall_level]
     summary = build_summary(metrics, overall_level)
 
-    # 2년 범위 시리즈 정리 (차트용)
+    # 전체 구간 시리즈 정리 (차트용) — 최근 1년 원본, 1~3년 주간 말일, 3년 초과 월간 말일
     def fmt_pts(points, nd=1):
         return [[d, round(v, nd)] for d, v in points]
 
+    def downsample(points: list[tuple[str, float]], freq: str) -> list[tuple[str, float]]:
+        """실제 관측값만 유지한 채 해상도만 낮춘다(보간 없음).
+        freq 'M'은 이미 월간이라 그대로. 'D'/'W'는 최근 1년 원본, 1~3년 ISO주 마지막 관측값, 3년 초과 월 마지막 관측값."""
+        if freq == "M" or len(points) <= 2:
+            return points
+        last = date_of(points[-1][0])
+        cut_1y = (last - timedelta(days=KEEP_FULL_DAYS)).strftime("%Y-%m-%d")
+        cut_3y = (last - timedelta(days=KEEP_WEEKLY_DAYS)).strftime("%Y-%m-%d")
+        recent: list[tuple[str, float]] = []
+        weekly: dict[tuple[int, int], tuple[str, float]] = {}
+        monthly: dict[tuple[int, int], tuple[str, float]] = {}
+        for d, v in points:
+            if d >= cut_1y:
+                recent.append((d, v))
+                continue
+            dt = date_of(d)
+            if d >= cut_3y:
+                iso = dt.isocalendar()
+                weekly[(iso[0], iso[1])] = (d, v)
+            else:
+                monthly[(dt.year, dt.month)] = (d, v)
+        return [monthly[k] for k in sorted(monthly)] + [weekly[k] for k in sorted(weekly)] + recent
+
+    net_out = downsample(net_series, "W")
+    sp_out = downsample(sp_series, "D")
+    rrp_out = downsample(rrp_series, "D")
+    m2_out = m2_yoy_series  # 월간 원본 그대로
+
+    def span_years(pts) -> float:
+        if len(pts) < 2:
+            return 0.0
+        return round((date_of(pts[-1][0]) - date_of(pts[0][0])).days / 365.25, 1)
+
     series = {
-        "net_liquidity": {"label": "순유동성", "unit": "$T", "kind": "t_from_b", "points": fmt_pts(net2)},
-        "sofr_iorb": {"label": "SOFR − IORB", "unit": "bp", "kind": "bp", "points": fmt_pts(sp_series, 2)},
-        "on_rrp": {"label": "ON RRP", "unit": "$B", "kind": "b", "points": fmt_pts(rrp_series, 3)},
-        "m2_yoy": {"label": "M2 YoY", "unit": "%", "kind": "pct", "points": fmt_pts(m2_yoy_series, 2)},
+        "net_liquidity": {
+            "label": "순유동성", "unit": "$T", "kind": "t_from_b", "freq": "주간",
+            "start": net_out[0][0], "end": net_out[-1][0], "years": span_years(net_out),
+            "points": fmt_pts(net_out),
+        },
+        "sofr_iorb": {
+            "label": "SOFR − IORB", "unit": "bp", "kind": "bp", "freq": "일별",
+            "start": sp_out[0][0], "end": sp_out[-1][0], "years": span_years(sp_out),
+            "ioer_until": ioer_used_until,
+            "points": fmt_pts(sp_out, 2),
+        },
+        "on_rrp": {
+            "label": "ON RRP", "unit": "$B", "kind": "b", "freq": "일별",
+            "start": rrp_out[0][0], "end": rrp_out[-1][0], "years": span_years(rrp_out),
+            "points": fmt_pts(rrp_out, 3),
+        },
+        "m2_yoy": {
+            "label": "M2 YoY", "unit": "%", "kind": "pct", "freq": "월간",
+            "start": m2_out[0][0], "end": m2_out[-1][0], "years": span_years(m2_out),
+            "points": fmt_pts(m2_out, 2),
+        },
     }
+    series["sofr_iorb"]["source_note"] = (
+        "SOFR 출시 2018-04-03부터. IORB(2021-07-29~) 이전 구간은 FRED IOER로 연결"
+        + (f" (IOER 대체 ~{ioer_used_until})" if ioer_used_until else "")
+    )
 
     data_as_of = max(
         [m["as_of"] for m in metrics.values() if m.get("as_of")] or [today]
@@ -533,9 +617,11 @@ def build(payload: dict, old: dict | None) -> dict:
             "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "data_as_of": data_as_of,
             "errors": errors,
+            "history": "각 계열의 공식 시작일부터 전체 구간(다운샘플: 최근 1년 원본 · 1~3년 주간 말일 · 3년 초과 월간 말일). 가짜·보간 값 없음.",
             "notes": (
                 "순유동성 = 연준 총자산(WALCL) − 재무부 일반계좌 주간 평균(WTREGEN) − 역레포(RRPONTSYD). "
-                "모든 값은 공식 무료 출처(FRED·NY Fed·Treasury Fiscal Data)에서 수집하며, 조회 실패 시 직전 검증값을 유지하고 지연 배지를 표시합니다."
+                "모든 값은 공식 무료 출처(FRED·NY Fed·Treasury Fiscal Data)에서 수집하며, 조회 실패 시 직전 검증값을 유지하고 지연 배지를 표시합니다. "
+                "SOFR−IORB의 2021-07-29 이전 구간은 IORB 대신 FRED IOER 기준입니다."
             ),
         },
         "overall": {
@@ -556,6 +642,7 @@ def build(payload: dict, old: dict | None) -> dict:
         },
         "metrics": metrics,
         "series": series,
+        "recessions": recessions,
         "insights": insights,
     }
     return out
@@ -808,7 +895,7 @@ def main() -> int:
     tga_daily = collect_tga_daily(errors)
 
     # 실패한 계열은 직전 파일의 원천 값이 없으므로, 필수 계열이 빠지면 직전 파일 유지
-    required = ["WALCL", "WTREGEN", "RRPONTSYD", "M2SL", "WRESBAL", "SOFR", "IORB"]
+    required = ["WALCL", "WTREGEN", "RRPONTSYD", "M2SL", "WRESBAL", "SOFR", "IORB"]  # IOER는 있어야 좋지만 없으면 2021-07 이후만 표시
     missing = [k for k in required if k not in fred]
     if missing and old is not None:
         # 직전 data를 유지하되 meta.errors 만 갱신

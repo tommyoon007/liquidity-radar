@@ -41,13 +41,35 @@
   var state = {
     data: null,
     chart: "net_liquidity",
-    range: 2,
+    range: "12",
     fromCache: false,
     lastLoaded: 0,
     refreshing: false
   };
   var chartGeom = null;
   var pointerBound = false;
+  var chartPin = { active: false, pinned: false, idx: -1 };
+  var RECESS = [];
+
+  var RANGES = [
+    { key: 1, label: "1개월" },
+    { key: 3, label: "3개월" },
+    { key: 6, label: "6개월" },
+    { key: 12, label: "1년" },
+    { key: 36, label: "3년" },
+    { key: 60, label: "5년" },
+    { key: 120, label: "10년" },
+    { key: 240, label: "20년" },
+    { key: 360, label: "30년" },
+    { key: "all", label: "전체" }
+  ];
+
+  function rangeInfo(key) {
+    for (var i = 0; i < RANGES.length; i++) {
+      if (String(RANGES[i].key) === String(key)) return RANGES[i];
+    }
+    return RANGES[3];
+  }
 
   // ───────────────────────── 유틸 ─────────────────────────
   function $(id) { return document.getElementById(id); }
@@ -241,6 +263,7 @@
       return;
     }
     state.data = data;
+    RECESS = data.recessions || [];
     var meta = data.meta || {};
     var ov = data.overall;
     var m = data.metrics;
@@ -293,24 +316,26 @@
       '</div></section>';
 
     // 차트
-    html += '<section class="sec"><h2 class="sec-h">📈 시계열 추이 <span class="hint">손가락으로 문질러 값 확인</span></h2>' +
+    html += '<section class="sec"><h2 class="sec-h">📈 시계열 추이 <span class="hint">탭·드래그로 값 확인 — 손을 떼도 고정</span></h2>' +
       '<div class="controls" role="tablist" aria-label="차트 지표 선택">' +
       Object.keys(CH).map(function (k) {
         return '<button class="seg-btn' + (state.chart === k ? " on" : "") + '" data-chart="' + k + '" role="tab" aria-selected="' +
           (state.chart === k) + '">' + esc(CH[k].short) + '</button>';
       }).join("") + '</div>' +
-      '<div class="controls" aria-label="기간 선택">' +
-      '<button class="seg-btn small' + (state.range === 1 ? " on" : "") + '" data-range="1">1년</button>' +
-      '<button class="seg-btn small' + (state.range === 2 ? " on" : "") + '" data-range="2">2년</button>' +
+      '<div class="controls range-controls" aria-label="기간 선택">' +
+      RANGES.map(function (r) {
+        return '<button class="seg-btn small' + (String(state.range) === String(r.key) ? " on" : "") + '" data-range="' + r.key + '">' + r.label + '</button>';
+      }).join("") +
       '</div>' +
       '<div class="chart-card"><div class="chart-head"><span class="chart-title" id="chart-title">' + esc(CH[state.chart].title) + '</span>' +
       '<span class="chart-last" id="chart-last"></span></div>' +
+      '<div class="chart-note" id="chart-note" hidden></div>' +
       '<div class="chart-wrap" id="chart-wrap"></div>' +
       '<div class="chart-foot" id="chart-foot">' + esc(CH[state.chart].foot) + '</div></div></section>';
 
     // 푸터
     html += '<footer class="foot"><b>데이터 출처</b><ul>' +
-      '<li>FRED (Federal Reserve Bank of St. Louis) — WALCL · WTREGEN · RRPONTSYD · M2SL · WRESBAL · SOFR · IORB</li>' +
+      '<li>FRED (Federal Reserve Bank of St. Louis) — WALCL · WTREGEN · RRPONTSYD · M2SL · WRESBAL · SOFR · IORB · IOER · USREC</li>' +
       '<li>Federal Reserve H.4.1 / H.6 — <a href="https://www.federalreserve.gov/releases/h41/" target="_blank" rel="noopener">H.4.1</a> · ' +
       '<a href="https://www.federalreserve.gov/releases/h6/" target="_blank" rel="noopener">H.6</a></li>' +
       '<li>NY Fed Markets API — <a href="https://markets.newyorkfed.org/" target="_blank" rel="noopener">markets.newyorkfed.org</a> (SOFR · EFFR · SRF · ON RRP)</li>' +
@@ -328,14 +353,50 @@
   }
 
   // ───────────────────────── 차트 ─────────────────────────
-  function seriesSlice(series, range) {
-    var pts = series.points.slice();
-    if (range === 1 && pts.length) {
-      var last = new Date(pts[pts.length - 1][0] + "T00:00:00Z").getTime();
-      var cut = last - 365 * 86400000;
-      pts = pts.filter(function (p) { return new Date(p[0] + "T00:00:00Z").getTime() >= cut; });
+  function cutMs(lastStr, months) {
+    var p = String(lastStr).slice(0, 10).split("-");
+    var y = parseInt(p[0], 10), m = parseInt(p[1], 10) - 1, d = parseInt(p[2], 10);
+    var ty = y, tm = m - months;
+    while (tm < 0) { tm += 12; ty -= 1; }
+    var lastDay = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+    return Date.UTC(ty, tm, Math.min(d, lastDay));
+  }
+
+  function seriesSlice(series, rangeKey) {
+    var all = (series && series.points) || [];
+    var out = { pts: all, monthly: false, extended: false, windowStart: null, dataStart: all.length ? all[0][0] : null };
+    if (!all.length) return out;
+    var t0 = new Date(all[0][0] + "T00:00:00Z").getTime();
+    var tn = new Date(all[all.length - 1][0] + "T00:00:00Z").getTime();
+    var avgGap = all.length > 1 ? (tn - t0) / (all.length - 1) : 0;
+    out.monthly = series.freq === "월간" || (!series.freq && avgGap > 28 * 86400000);
+    if (String(rangeKey) === "all") { out.windowStart = t0; return out; }
+    var months = parseInt(rangeKey, 10) || 12;
+    var cut = cutMs(all[all.length - 1][0], months);
+    out.windowStart = cut;
+    var pts = all.filter(function (p) { return new Date(p[0] + "T00:00:00Z").getTime() >= cut; });
+    if (out.monthly && pts.length < 3 && all.length > pts.length) {
+      pts = all.slice(Math.max(0, all.length - 3));
+      out.extended = true;
     }
-    return pts;
+    out.pts = pts;
+    return out;
+  }
+
+  function ymStartMs(ym) {
+    var p = String(ym).split("-");
+    return Date.UTC(parseInt(p[0], 10), parseInt(p[1], 10) - 1, 1);
+  }
+  function ymNextMs(ym) {
+    var p = String(ym).split("-");
+    return Date.UTC(parseInt(p[0], 10), parseInt(p[1], 10), 1);
+  }
+  function inRecession(dateStr) {
+    var ym = String(dateStr).slice(0, 7);
+    for (var i = 0; i < RECESS.length; i++) {
+      if (ym >= RECESS[i][0] && ym <= RECESS[i][1]) return true;
+    }
+    return false;
   }
 
   function niceScale(min, max, target) {
@@ -353,32 +414,60 @@
     return { lo: lo, hi: hi, ticks: ticks, step: step };
   }
 
-  function renderChart(onlyUpdateHead) {
+  function renderChart() {
     var wrap = $("chart-wrap");
     if (!wrap || !state.data) return;
+    chartPin.active = false; chartPin.pinned = false; chartPin.idx = -1;
     var key = state.chart;
     var spec = CH[key];
     var series = state.data.series && state.data.series[key];
     var lastEl = $("chart-last");
+    var noteEl = $("chart-note");
+    var footEl = $("chart-foot");
     if (!series || !series.points || !series.points.length) {
       wrap.innerHTML = '<div class="loading">시계열 데이터가 없습니다.</div>';
+      if (noteEl) { noteEl.hidden = true; noteEl.textContent = ""; }
       chartGeom = null;
       return;
     }
     var kind = series.kind;
-    var range = state.range;
-    var pts = seriesSlice(series, range);
-    var lastV = series.points[series.points.length - 1][1];
+    var rangeKey = state.range;
+    var ri = rangeInfo(rangeKey);
+    var sl = seriesSlice(series, rangeKey);
+    var pts = sl.pts;
+    var lastP = series.points[series.points.length - 1];
     if (lastEl) {
-      lastEl.innerHTML = fmtVal(kind, lastV) + '<small>' +
-        (key === "net_liquidity" ? "최신 " + shortDate(series.points[series.points.length - 1][0])
-          : (key === "m2_yoy" ? "최신 " + shortDate(series.points[series.points.length - 1][0]).slice(0, 7)
-            : "최신 " + shortDate(series.points[series.points.length - 1][0]))) + '</small>';
+      lastEl.innerHTML = fmtVal(kind, lastP[1]) + '<small>최신 ' +
+        (key === "m2_yoy" ? shortDate(lastP[0]).slice(0, 7) : shortDate(lastP[0])) + '</small>';
     }
     var titleEl = $("chart-title");
     if (titleEl) titleEl.textContent = spec.title;
-    var footEl = $("chart-foot");
-    if (footEl) footEl.textContent = spec.foot + " · " + (range === 1 ? "최근 1년" : "최근 2년");
+
+    var firstDate = pts[0][0], lastDate = pts[pts.length - 1][0];
+    if (footEl) {
+      footEl.textContent = spec.foot + " · " + (String(rangeKey) === "all" ? "전체 구간" : "최근 " + ri.label) +
+        " (" + shortDate(firstDate) + " ~ " + shortDate(lastDate) +
+        ", " + pts.length + "포인트) · 회색 음영: 미국 경기침체(NBER·USREC)";
+    }
+
+    // 안내 1줄 (제공 구간 · 월간 지표 최소 포인트 · IOER 대체 구간)
+    var notes = [];
+    if (sl.extended) {
+      var a = firstDate.slice(0, 7).split("-"), b = lastDate.slice(0, 7).split("-");
+      var spanM = (parseInt(b[0], 10) - parseInt(a[0], 10)) * 12 + (parseInt(b[1], 10) - parseInt(a[1], 10)) + 1;
+      notes.push("월간 지표 — 최근 " + spanM + "개월(" + pts.length + "포인트) 표시");
+    } else if (sl.windowStart != null && new Date(sl.dataStart + "T00:00:00Z").getTime() > sl.windowStart + 86400000) {
+      notes.push("제공 시작: " + sl.dataStart.slice(0, 7) + " (약 " + Number(series.years || 0).toFixed(1) + "년) — 실제 제공 구간만 표시");
+    } else if (String(rangeKey) === "all") {
+      notes.push("제공 시작: " + firstDate.slice(0, 7) + " (약 " + Number(series.years || 0).toFixed(1) + "년) · 전체 구간");
+    }
+    if (key === "sofr_iorb" && series.ioer_until && firstDate <= series.ioer_until) {
+      notes.push("※ " + series.ioer_until.slice(0, 7) + " 이전은 IORB 대신 IOER 기준");
+    }
+    if (noteEl) {
+      noteEl.textContent = notes.join(" · ");
+      noteEl.hidden = !notes.length;
+    }
 
     var W = Math.max(280, Math.round(wrap.clientWidth || 340));
     var H = W < 430 ? 206 : 236;
@@ -416,6 +505,17 @@
       '<stop offset="0" stop-color="' + spec.color + '" stop-opacity="0.30"/>' +
       '<stop offset="1" stop-color="' + spec.color + '" stop-opacity="0"/></linearGradient></defs>';
 
+    // 경기침체 음영 (배경 레이어 — 데이터 선 뒤쪽, 현재 x축 범위와 겹치는 구간만)
+    for (i = 0; i < RECESS.length; i++) {
+      var rs = ymStartMs(RECESS[i][0]), re = ymNextMs(RECESS[i][1]);
+      if (re <= x0 || rs >= x1) continue;
+      var bx1 = X(Math.max(rs, x0)), bx2 = X(Math.min(re, x1));
+      if (bx2 - bx1 < 0.6) continue;
+      if (bx2 - bx1 < 2) { var mid = (bx1 + bx2) / 2; bx1 = Math.max(pad.l, mid - 1); bx2 = Math.min(W - pad.r, bx1 + 2); }
+      s += '<rect class="rec-band" x="' + bx1.toFixed(1) + '" y="' + pad.t + '" width="' + (bx2 - bx1).toFixed(1) +
+        '" height="' + ph + '" fill="#94a3b8" fill-opacity="0.13" data-rec="' + RECESS[i][0] + '~' + RECESS[i][1] + '"/>';
+    }
+
     // y 그리드 (깔끔한 눈금)
     for (i = 0; i < sc.ticks.length; i++) {
       var v = sc.ticks[i];
@@ -432,22 +532,59 @@
         '" stroke="#64748b" stroke-width="1" stroke-dasharray="4 4"/>';
       s += '<text x="' + (W - pad.r - 2) + '" y="' + (gz - 4).toFixed(1) + '" text-anchor="end" fill="#94a3b8" font-size="10" font-family="JetBrains Mono, monospace">0</text>';
     }
-    // x 라벨 4개
-    for (i = 0; i <= 3; i++) {
-      var tt = x0 + (x1 - x0) * i / 3;
-      var lx = X(tt);
-      var d = new Date(tt);
-      var yy = String(d.getUTCFullYear()).slice(2);
+
+    // x 라벨 4개 — 월간/장기 구간은 실제 포인트 위치에 표시
+    var rnum = parseInt(rangeKey, 10) || 0;
+    var labYearOnly = String(rangeKey) === "all" || rnum >= 240;
+    var labMd = !sl.monthly && rnum <= 6;
+    function fmtXLab(t) {
+      var d = new Date(t);
+      var yyyy = String(d.getUTCFullYear());
+      var yy = yyyy.slice(2);
       var mm = String(d.getUTCMonth() + 1).padStart(2, "0");
       var dd = String(d.getUTCDate()).padStart(2, "0");
-      var lab = range === 1 ? (mm + "." + dd) : (yy + "." + mm);
-      var anc = i === 0 ? "start" : (i === 3 ? "end" : "middle");
-      s += '<text x="' + lx.toFixed(1) + '" y="' + (H - 7) + '" text-anchor="' + anc +
-        '" fill="#8ea2bd" font-size="10.5" font-family="JetBrains Mono, monospace">' + lab + '</text>';
+      if (labYearOnly) return yyyy;
+      if (labMd) return mm + "." + dd;
+      return yy + "." + mm;
+    }
+    if (sl.monthly) {
+      var npt = pts.length;
+      var idxs = [];
+      [0, Math.round((npt - 1) / 3), Math.round(2 * (npt - 1) / 3), npt - 1].forEach(function (ix) {
+        if (idxs.indexOf(ix) === -1) idxs.push(ix);
+      });
+      for (i = 0; i < idxs.length; i++) {
+        var ix = idxs[i];
+        var ancM = i === 0 ? "start" : (i === idxs.length - 1 ? "end" : "middle");
+        s += '<text x="' + px[ix].toFixed(1) + '" y="' + (H - 7) + '" text-anchor="' + ancM +
+          '" fill="#8ea2bd" font-size="10.5" font-family="JetBrains Mono, monospace">' + fmtXLab(xs[ix]) + '</text>';
+      }
+    } else {
+      for (i = 0; i <= 3; i++) {
+        var tt = x0 + (x1 - x0) * i / 3;
+        var lx = X(tt);
+        var anc = i === 0 ? "start" : (i === 3 ? "end" : "middle");
+        s += '<text x="' + lx.toFixed(1) + '" y="' + (H - 7) + '" text-anchor="' + anc +
+          '" fill="#8ea2bd" font-size="10.5" font-family="JetBrains Mono, monospace">' + fmtXLab(tt) + '</text>';
+      }
     }
 
     s += '<path d="' + area + '" fill="url(#gArea)"/>';
     s += '<path d="' + line + '" fill="none" stroke="' + spec.color + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+
+    // 데이터 포인트 마커 — 드문 시리즈(주간 1개월·월간 등)는 점을 선명히 표시
+    var nPts = pts.length;
+    var avgPx = nPts > 1 ? pw / (nPts - 1) : 0;
+    var showDots = nPts > 1 && avgPx >= 16;
+    if (showDots) {
+      s += '<g class="pt-dots">';
+      for (i = 0; i < nPts - 1; i++) {
+        s += '<circle cx="' + px[i].toFixed(1) + '" cy="' + py[i].toFixed(1) + '" r="3" fill="' + spec.color +
+          '" stroke="#07101f" stroke-width="1.4"/>';
+      }
+      s += '</g>';
+    }
+
     // 마지막 점
     var lpx = px[px.length - 1], lpy = py[py.length - 1];
     s += '<circle cx="' + lpx.toFixed(1) + '" cy="' + lpy.toFixed(1) + '" r="4" fill="' + spec.color + '" stroke="#07101f" stroke-width="2"/>';
@@ -458,52 +595,82 @@
     var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H +
       '" role="img" aria-label="' + esc(spec.title) + ' 시계열 차트" style="max-width:100%;height:auto;display:block">' + s + '</svg>';
 
-    wrap.innerHTML = svg + '<div class="chart-tip" id="chart-tip"></div>';
+    wrap.innerHTML = svg + '<div class="chart-tip" id="chart-tip" role="status"></div>';
 
     chartGeom = {
       W: W, H: H, pad: pad,
       px: px, py: py, xs: xs, ys: ys, dates: pts.map(function (p) { return p[0]; }),
-      kind: kind, color: spec.color
+      kind: kind, color: spec.color, key: key, monthly: sl.monthly,
+      ioer_until: series.ioer_until || null
     };
-    if (onlyUpdateHead) return;
   }
 
-  function bindChartPointer() {
+  // ── 툴팁 고정: 탭/클릭한 지점에 말풍선 고정, 드래그하면 따라 움직이고 손을 떼면 그 자리에 고정 ──
+  function nearestIndex(clientX) {
     var wrap = $("chart-wrap");
-    if (!wrap) return;
-    pointerBound = true;
-
-    function show(e) {
-      if (!chartGeom) return;
-      var svg = wrap.querySelector("svg");
-      var tip = $("chart-tip");
-      if (!svg || !tip) return;
-      var r = svg.getBoundingClientRect();
-      if (!r.width) return;
-      var cx = e.clientX != null ? e.clientX : (e.touches && e.touches[0] ? e.touches[0].clientX : null);
-      if (cx == null) return;
-      var x = (cx - r.left) * (chartGeom.W / r.width);
-      var best = 0, bd = Infinity, i, d;
-      for (i = 0; i < chartGeom.px.length; i++) {
-        d = Math.abs(chartGeom.px[i] - x);
-        if (d < bd) { bd = d; best = i; }
-      }
-      var px = chartGeom.px[best], py = chartGeom.py[best];
-      var cross = svg.querySelector("#ch-cross");
-      var dot = svg.querySelector("#ch-dot");
-      if (cross) { cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("opacity", "1"); }
-      if (dot) { dot.setAttribute("cx", px); dot.setAttribute("cy", py); dot.setAttribute("opacity", "1"); }
-      var scale = r.width / chartGeom.W;
-      var leftCss = Math.max(52, Math.min(r.width - 52, px * scale));
-      var topCss = py * scale;
-      tip.style.left = leftCss + "px";
-      tip.style.top = topCss + "px";
-      tip.innerHTML = '<b>' + esc(fmtVal(chartGeom.kind, chartGeom.ys[best])) + '</b><span>' + esc(chartGeom.dates[best]) + '</span>';
-      tip.classList.add("show");
+    if (!wrap || !chartGeom) return -1;
+    var svg = wrap.querySelector("svg");
+    if (!svg) return -1;
+    var r = svg.getBoundingClientRect();
+    if (!r.width) return -1;
+    var x = (clientX - r.left) * (chartGeom.W / r.width);
+    var best = 0, bd = Infinity, i, d;
+    for (i = 0; i < chartGeom.px.length; i++) {
+      d = Math.abs(chartGeom.px[i] - x);
+      if (d < bd) { bd = d; best = i; }
     }
-    function hide() {
-      var tip = $("chart-tip");
-      if (tip) tip.classList.remove("show");
+    return best;
+  }
+
+  function paintTip(idx, pinned) {
+    var wrap = $("chart-wrap");
+    if (!wrap || !chartGeom || idx < 0) return;
+    var svg = wrap.querySelector("svg");
+    var tip = $("chart-tip");
+    if (!svg || !tip) return;
+    var r = svg.getBoundingClientRect();
+    if (!r.width) return;
+    var sx = r.width / chartGeom.W, sy = r.height / chartGeom.H;
+    var px = chartGeom.px[idx], py = chartGeom.py[idx];
+    var cross = svg.querySelector("#ch-cross");
+    var dot = svg.querySelector("#ch-dot");
+    if (cross) { cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("opacity", "1"); }
+    if (dot) { dot.setAttribute("cx", px); dot.setAttribute("cy", py); dot.setAttribute("opacity", "1"); }
+    var tags = "";
+    if (chartGeom.key === "sofr_iorb" && chartGeom.ioer_until && chartGeom.dates[idx] <= chartGeom.ioer_until) {
+      tags += ' <i class="tip-tag ioer">IOER 기준</i>';
+    }
+    if (inRecession(chartGeom.dates[idx])) {
+      tags += ' <i class="tip-tag rec">경기침체</i>';
+    }
+    var dateTxt = chartGeom.monthly ? String(chartGeom.dates[idx]).slice(0, 7) : chartGeom.dates[idx];
+    tip.innerHTML = '<div class="tip-main"><b>' + esc(fmtVal(chartGeom.kind, chartGeom.ys[idx])) + '</b>' +
+      '<span>' + esc(dateTxt) + tags + '</span></div>' +
+      '<button type="button" class="chart-tip-x" aria-label="말풍선 닫기">×</button>';
+    tip.classList.add("show");
+    // 390px 좌우 가장자리를 절대 벗어나지 않게 클램핑(flip/clamp)
+    var wrapW = wrap.clientWidth, wrapH = wrap.clientHeight;
+    var tipW = tip.offsetWidth, tipH = tip.offsetHeight;
+    var pxCss = px * sx, pyCss = py * sy;
+    var left = pxCss - tipW / 2;
+    left = Math.max(4, Math.min(wrapW - tipW - 4, left));
+    var top = pyCss - tipH - 12;
+    if (top < 2) top = pyCss + 14;
+    top = Math.max(2, Math.min(wrapH - tipH - 2, top));
+    if (wrapW - tipW - 4 < 4) left = 4;
+    tip.style.left = left + "px";
+    tip.style.top = top + "px";
+    chartPin.active = true;
+    chartPin.idx = idx;
+    if (pinned != null) chartPin.pinned = !!pinned;
+  }
+
+  function hideChartTip() {
+    chartPin.active = false; chartPin.pinned = false; chartPin.idx = -1;
+    var wrap = $("chart-wrap");
+    var tip = $("chart-tip");
+    if (tip) tip.classList.remove("show");
+    if (wrap) {
       var svg = wrap.querySelector("svg");
       if (svg) {
         var cross = svg.querySelector("#ch-cross"), dot = svg.querySelector("#ch-dot");
@@ -511,13 +678,69 @@
         if (dot) dot.setAttribute("opacity", "0");
       }
     }
-    wrap.addEventListener("pointermove", function (e) {
-      if (e.pointerType === "mouse" || e.buttons || e.pressure > 0 || e.pointerType === "touch") show(e);
+  }
+
+  function bindChartPointer() {
+    var wrap = $("chart-wrap");
+    if (!wrap) return;
+    pointerBound = true;
+    var drag = null;
+
+    wrap.addEventListener("pointerdown", function (e) {
+      if (!chartGeom) return;
+      if (e.target && e.target.closest && e.target.closest(".chart-tip")) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      var idx = nearestIndex(e.clientX);
+      if (idx < 0) return;
+      var wasSame = chartPin.pinned && chartPin.idx === idx;
+      drag = {
+        id: e.pointerId, startX: e.clientX, moved: false, toggle: wasSame,
+        prev: { active: chartPin.active, idx: chartPin.idx, pinned: chartPin.pinned }
+      };
+      try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      paintTip(idx, true);
+      if (e.cancelable) e.preventDefault();
     });
-    wrap.addEventListener("pointerdown", show);
-    wrap.addEventListener("pointerleave", hide);
-    wrap.addEventListener("pointerup", function (e) { if (e.pointerType === "mouse") hide(); });
-    wrap.addEventListener("pointercancel", hide);
+
+    wrap.addEventListener("pointermove", function (e) {
+      if (!chartGeom) return;
+      if (drag) {
+        if (e.pointerId !== drag.id) return;
+        if (Math.abs(e.clientX - drag.startX) > 4) drag.moved = true;
+        if (drag.moved) {
+          var idx = nearestIndex(e.clientX);
+          if (idx >= 0) paintTip(idx, true);
+        }
+        return;
+      }
+      // 마우스 호버는 고정 전 미리보기만 (손을 떼면/벗어나면 사라짐)
+      if (e.pointerType === "mouse" && !chartPin.pinned) {
+        var i = nearestIndex(e.clientX);
+        if (i >= 0) paintTip(i, false);
+      }
+    });
+
+    function endDrag(e, cancelled) {
+      if (!drag) return;
+      if (e.pointerId != null && e.pointerId !== drag.id) return;
+      var d = drag;
+      drag = null;
+      try { wrap.releasePointerCapture(d.id); } catch (err) { /* ignore */ }
+      if (cancelled) {
+        // 페이지 스크롤 등으로 취소되면 누르기 전 상태로 복원
+        if (d.prev.active && d.prev.idx >= 0) paintTip(d.prev.idx, d.prev.pinned);
+        else hideChartTip();
+        return;
+      }
+      if (!d.moved && d.toggle) hideChartTip();  // 같은 지점 재터치 → 해제
+      // 그 외에는 손을 떼도 마지막 지점에 고정 유지
+    }
+    wrap.addEventListener("pointerup", function (e) { endDrag(e, false); });
+    wrap.addEventListener("pointercancel", function (e) { endDrag(e, true); });
+
+    wrap.addEventListener("pointerleave", function (e) {
+      if (e.pointerType === "mouse" && !drag && !chartPin.pinned) hideChartTip();
+    });
   }
 
   // ───────────────────────── 데이터 로딩 ─────────────────────────
@@ -607,13 +830,22 @@
   }
 
   // ───────────────────────── 이벤트 ─────────────────────────
+  // 차트 바깥 빈 곳 터치/클릭 → 고정된 말풍선 해제
+  document.addEventListener("pointerdown", function (e) {
+    if (!chartPin.active) return;
+    var inWrap = e.target && e.target.closest ? e.target.closest("#chart-wrap") : null;
+    if (!inWrap) hideChartTip();
+  });
+
   document.addEventListener("click", function (e) {
     var t = e.target.closest ? e.target.closest("button") : null;
     if (!t) return;
+    if (t.classList.contains("chart-tip-x")) { hideChartTip(); return; }
     if (t.getAttribute("data-act") === "refresh") { refresh(false); return; }
     var ck = t.getAttribute("data-chart");
     if (ck) {
       if (state.chart === ck) return;
+      hideChartTip();
       state.chart = ck;
       var btns = document.querySelectorAll("[data-chart]");
       for (var i = 0; i < btns.length; i++) {
@@ -626,12 +858,12 @@
     }
     var rg = t.getAttribute("data-range");
     if (rg) {
-      var rv = parseInt(rg, 10);
-      if (state.range === rv) return;
-      state.range = rv;
+      if (String(state.range) === String(rg)) return;
+      hideChartTip();
+      state.range = String(rg);
       var rb = document.querySelectorAll("[data-range]");
       for (var j = 0; j < rb.length; j++) {
-        rb[j].classList.toggle("on", parseInt(rb[j].getAttribute("data-range"), 10) === rv);
+        rb[j].classList.toggle("on", String(rb[j].getAttribute("data-range")) === String(rg));
       }
       renderChart();
     }

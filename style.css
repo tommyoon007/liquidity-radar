@@ -546,6 +546,21 @@ h1 {
 }
 .seg-btn.small { min-height: 40px; padding: 0 12px; font-size: 12.5px; }
 
+/* 기간 버튼 10개: 390px에서 5×2 두 줄 고정 (가로 스크롤·잘림 없음) */
+.range-controls {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.range-controls .seg-btn {
+  min-width: 0;
+  padding: 0 2px;
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .chart-card {
   margin-top: 8px;
   border-radius: 15px;
@@ -578,18 +593,38 @@ h1 {
   color: var(--mute);
   margin-left: 4px;
 }
+.chart-note {
+  margin: 4px 3px 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  font-size: 11px;
+  line-height: 1.45;
+  color: #bae6fd;
+  overflow-wrap: anywhere;
+}
+.chart-note[hidden] { display: none; }
 .chart-wrap {
   position: relative;
   margin-top: 6px;
   min-height: 190px;
   touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .chart-wrap svg { display: block; width: 100%; height: auto; }
 .chart-tip {
   position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   pointer-events: none;
+  visibility: hidden;
   z-index: 4;
-  padding: 5px 8px;
+  padding: 4px 4px 4px 9px;
   border-radius: 8px;
   background: rgba(9, 20, 38, 0.96);
   border: 1px solid #2f4568;
@@ -597,18 +632,50 @@ h1 {
   font-size: 12px;
   line-height: 1.4;
   white-space: nowrap;
-  transform: translate(-50%, -112%);
   opacity: 0;
   transition: opacity 0.12s;
+  max-width: calc(100% - 8px);
 }
-.chart-tip.show { opacity: 1; }
-.chart-tip b {
+.chart-tip.show { opacity: 1; visibility: visible; pointer-events: auto; }
+.chart-tip .tip-main b {
   display: block;
   font-family: var(--mono);
   font-size: 13px;
   color: var(--txt);
 }
-.chart-tip span { color: var(--mute); font-family: var(--mono); font-size: 11px; }
+.chart-tip .tip-main span { color: var(--mute); font-family: var(--mono); font-size: 11px; }
+.chart-tip .tip-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-style: normal;
+  font-family: var(--sans);
+  font-size: 10px;
+  line-height: 1.5;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+.chart-tip .tip-tag.ioer { background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.42); color: #fcd34d; }
+.chart-tip .tip-tag.rec { background: rgba(148, 163, 184, 0.18); border: 1px solid rgba(148, 163, 184, 0.5); color: #cbd5e1; }
+.chart-tip-x {
+  position: relative;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  margin-left: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.chart-tip-x::after { content: ""; position: absolute; inset: -9px; }
+.chart-tip-x:active { background: #1b2f4d; color: #fff; }
 .chart-foot {
   margin-top: 4px;
   padding: 0 3px;
