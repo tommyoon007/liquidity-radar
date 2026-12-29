@@ -1,5 +1,5 @@
 /* 💧 유동성 레이더 — 서비스 워커 (on-demand: 방문 시 캐시) */
-var CACHE = "liquidity-radar-v2";
+var CACHE = "liquidity-radar-v3";
 var DATA_CACHE = "liquidity-radar-data-v1";
 var SHELL = [
   "./",

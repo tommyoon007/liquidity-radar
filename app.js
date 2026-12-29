@@ -256,10 +256,10 @@
 
   // ───────────────────────── 전체 렌더 ─────────────────────────
   function render(data) {
-    var app = $("app");
-    if (!app) return;
+    var view = $("view") || $("app");
+    if (!view) return;
     if (!data || !data.metrics || !data.overall) {
-      app.innerHTML = '<div class="loading">데이터 형식이 올바르지 않습니다. 새로고침(↻)을 눌러 주세요.</div>';
+      view.innerHTML = '<div class="loading">데이터 형식이 올바르지 않습니다. 새로고침(↻)을 눌러 주세요.</div>';
       return;
     }
     state.data = data;
@@ -333,20 +333,14 @@
       '<div class="chart-wrap" id="chart-wrap"></div>' +
       '<div class="chart-foot" id="chart-foot">' + esc(CH[state.chart].foot) + '</div></div></section>';
 
-    // 푸터
-    html += '<footer class="foot"><b>데이터 출처</b><ul>' +
-      '<li>FRED (Federal Reserve Bank of St. Louis) — WALCL · WTREGEN · RRPONTSYD · M2SL · WRESBAL · SOFR · IORB · IOER · USREC</li>' +
-      '<li>Federal Reserve H.4.1 / H.6 — <a href="https://www.federalreserve.gov/releases/h41/" target="_blank" rel="noopener">H.4.1</a> · ' +
-      '<a href="https://www.federalreserve.gov/releases/h6/" target="_blank" rel="noopener">H.6</a></li>' +
-      '<li>NY Fed Markets API — <a href="https://markets.newyorkfed.org/" target="_blank" rel="noopener">markets.newyorkfed.org</a> (SOFR · EFFR · SRF · ON RRP)</li>' +
-      '<li>US Treasury Fiscal Data — <a href="https://fiscaldata.treasury.gov/" target="_blank" rel="noopener">fiscaldata.treasury.gov</a> (TGA 일별 마감잔고)</li>' +
-      '</ul><p>' + esc(meta.notes || "") + '</p>' +
-      '<p>※ 투자 조언이 아닌 참고용 지표입니다. 각 지표의 기준일(발표 시점)을 확인하세요. 이 화면은 GitHub Actions가 매일 08:30 KST에 자동 갱신합니다.</p></footer>';
+    // 푸터(데이터 출처 · 링크)는 index.html의 정적 마크업을 그대로 두고, 여기서는 meta.notes만 채운다.
+    var footNotes = $("footNotes");
+    if (footNotes) footNotes.textContent = meta.notes || "";
 
-    app.innerHTML = html;
-    app.classList.remove("fade-in");
-    void app.offsetWidth;
-    app.classList.add("fade-in");
+    view.innerHTML = html;
+    view.classList.remove("fade-in");
+    void view.offsetWidth;
+    view.classList.add("fade-in");
 
     renderChart(false);
     if (!pointerBound) bindChartPointer();
@@ -799,7 +793,7 @@
   }
 
   function boot() {
-    var app = $("app");
+    var view = $("view") || $("app");
     state.lastLoaded = Date.now();
 
     if (MODE === "mini" && window.initialData && window.initialData.metrics) {
@@ -808,7 +802,7 @@
     }
     if (MODE === "mini" && window.initialData && window.initialData.error) {
       // 백엔드가 캐시도 없이 실패한 경우
-      app.innerHTML = '<div class="loading">데이터를 불러오지 못했습니다.<br>' + esc(window.initialData.error) +
+      view.innerHTML = '<div class="loading">데이터를 불러오지 못했습니다.<br>' + esc(window.initialData.error) +
         '<br><br>잠시 후 새로고침(↻)을 눌러 주세요.</div>';
       return;
     }
@@ -822,7 +816,7 @@
         state.fromCache = true;
         render(cached);
       } else {
-        app.innerHTML = '<div class="loading">데이터를 불러오지 못했습니다.<br>(' + esc(e.message) +
+        view.innerHTML = '<div class="loading">데이터를 불러오지 못했습니다.<br>(' + esc(e.message) +
           ')<br><br>네트워크를 확인하고 새로고침해 주세요.</div>' +
           '<div style="text-align:center"><button class="seg-btn" data-act="refresh">↻ 다시 시도</button></div>';
       }

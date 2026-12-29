@@ -9,14 +9,25 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <div id="app" aria-live="polite">
-    <div class="loading">데이터를 불러오는 중…</div>
+    <div id="view"><div class="loading">데이터를 불러오는 중…</div></div>
+    <footer class="foot">
+      <b>데이터 출처</b>
+      <ul>
+        <li>FRED (Federal Reserve Bank of St. Louis) — WALCL · WTREGEN · RRPONTSYD · M2SL · WRESBAL · SOFR · IORB · IOER · USREC</li>
+        <li>Federal Reserve H.4.1 / H.6 — <a href="https://www.federalreserve.gov/releases/h41/" target="_blank" rel="noopener">H.4.1</a> · <a href="https://www.federalreserve.gov/releases/h6/" target="_blank" rel="noopener">H.6</a></li>
+        <li>NY Fed Markets API — <a href="https://markets.newyorkfed.org/" target="_blank" rel="noopener">markets.newyorkfed.org</a> (SOFR · EFFR · SRF · ON RRP)</li>
+        <li>US Treasury Fiscal Data — <a href="https://fiscaldata.treasury.gov/" target="_blank" rel="noopener">fiscaldata.treasury.gov</a> (TGA 일별 마감잔고)</li>
+      </ul>
+      <p id="footNotes"></p>
+      <p>※ 투자 조언이 아닌 참고용 지표입니다. 각 지표의 기준일(발표 시점)을 확인하세요. 이 화면은 GitHub Actions가 매일 08:30 KST에 자동 갱신합니다.</p>
+    </footer>
   </div>
   <script>window.__LR_MODE__ = "web";</script>
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function () {

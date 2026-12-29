@@ -46,6 +46,8 @@ body {
   min-width: 0;
 }
 #app > * { min-width: 0; }
+#view { min-width: 0; }
+#view > * { min-width: 0; }
 
 .loading {
   padding: 60px 10px;
