@@ -821,7 +821,22 @@
     state.lastLoaded = Date.now();
 
     if (MODE === "mini" && window.initialData && window.initialData.metrics) {
-      render(window.initialData);
+      var initData = window.initialData;
+      var missingSeries = Object.keys(CH).some(function (k) {
+        return !initData.series || !initData.series[k] || !initData.series[k].points || !initData.series[k].points.length;
+      });
+      if (!missingSeries) {
+        render(initData);
+        return;
+      }
+      // 저장된 시작 데이터에 새 시계열이 빠져 있으면 바로 표시한 뒤 라이브 api/load로 갱신 시도
+      render(initData);
+      loadFromSource().then(function (data) {
+        if (!data || !data.metrics || !data.series) return;
+        state.fromCache = false;
+        state.lastLoaded = Date.now();
+        render(data);
+      }).catch(function () { /* 저장본 유지 */ });
       return;
     }
     if (MODE === "mini" && window.initialData && window.initialData.error) {
