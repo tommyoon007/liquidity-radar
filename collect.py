@@ -573,6 +573,16 @@ def build(payload: dict, old: dict | None) -> dict:
     rrp_out = downsample(rrp_series, "D")
     m2_out = m2_yoy_series  # 월간 원본 그대로
 
+    # 원자료 단위 → 차트 단위 ($M → $B, $B → $B): 가짜·보간 없이 실제 관측값만 변환
+    fed_assets_series = [(d, v / 1000.0) for d, v in walcl]      # WALCL ($M) → $B → 차트 $T 표기
+    tga_series = [(d, v / 1000.0) for d, v in wtreg]             # WTREGEN ($M) → $B
+    reserves_series = [(d, v / 1000.0) for d, v in wresbal]      # WRESBAL ($M) → $B → 차트 $T 표기
+    m2_level_series = [(d, v) for d, v in m2sl]                  # M2SL ($B) → 차트 $T 표기
+    fa_out = downsample(fed_assets_series, "W")
+    tga_out = downsample(tga_series, "W")
+    res_out = downsample(reserves_series, "W")
+    m2_level_out = m2_level_series  # 월간 원본 그대로
+
     def span_years(pts) -> float:
         if len(pts) < 2:
             return 0.0
@@ -599,6 +609,26 @@ def build(payload: dict, old: dict | None) -> dict:
             "label": "M2 YoY", "unit": "%", "kind": "pct", "freq": "월간",
             "start": m2_out[0][0], "end": m2_out[-1][0], "years": span_years(m2_out),
             "points": fmt_pts(m2_out, 2),
+        },
+        "fed_assets": {
+            "label": "연준 총자산", "unit": "$T", "kind": "t_from_b", "freq": "주간",
+            "start": fa_out[0][0], "end": fa_out[-1][0], "years": span_years(fa_out),
+            "points": fmt_pts(fa_out),
+        },
+        "tga": {
+            "label": "TGA", "unit": "$B", "kind": "b", "freq": "주간",
+            "start": tga_out[0][0], "end": tga_out[-1][0], "years": span_years(tga_out),
+            "points": fmt_pts(tga_out),
+        },
+        "reserves": {
+            "label": "지급준비금", "unit": "$T", "kind": "t_from_b", "freq": "주간",
+            "start": res_out[0][0], "end": res_out[-1][0], "years": span_years(res_out),
+            "points": fmt_pts(res_out),
+        },
+        "m2_level": {
+            "label": "M2 총액", "unit": "$T", "kind": "t_from_b", "freq": "월간",
+            "start": m2_level_out[0][0], "end": m2_level_out[-1][0], "years": span_years(m2_level_out),
+            "points": fmt_pts(m2_level_out),
         },
     }
     series["sofr_iorb"]["source_note"] = (

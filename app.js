@@ -35,6 +35,30 @@
       short: "M2 YoY",
       color: "#34d399",
       foot: "월별 (%) · Fed H.6 (M2SL · FRED)"
+    },
+    fed_assets: {
+      title: "연준 총자산 (WALCL) — QE / QT 추세",
+      short: "연준 총자산",
+      color: "#60a5fa",
+      foot: "주간 ($T) · Fed H.4.1 (WALCL · FRED)"
+    },
+    tga: {
+      title: "재무부 일반계좌 (TGA) — 주간 평균",
+      short: "TGA",
+      color: "#f472b6",
+      foot: "주간 ($B) · Fed H.4.1 (WTREGEN · FRED) · 높을수록 유동성 흡수"
+    },
+    reserves: {
+      title: "은행 지급준비금 (WRESBAL)",
+      short: "지급준비금",
+      color: "#2dd4bf",
+      foot: "주간 ($T) · Fed H.4.1 (WRESBAL · FRED) · $3T 경계선"
+    },
+    m2_level: {
+      title: "M2 통화량 총액 (M2SL)",
+      short: "M2 총액",
+      color: "#a3e635",
+      foot: "월별 ($T) · Fed H.6 (M2SL · FRED)"
     }
   };
 
@@ -317,7 +341,7 @@
 
     // 차트
     html += '<section class="sec"><h2 class="sec-h">📈 시계열 추이 <span class="hint">탭·드래그로 값 확인 — 손을 떼도 고정</span></h2>' +
-      '<div class="controls" role="tablist" aria-label="차트 지표 선택">' +
+      '<div class="controls chart-controls" role="tablist" aria-label="차트 지표 선택">' +
       Object.keys(CH).map(function (k) {
         return '<button class="seg-btn' + (state.chart === k ? " on" : "") + '" data-chart="' + k + '" role="tab" aria-selected="' +
           (state.chart === k) + '">' + esc(CH[k].short) + '</button>';
@@ -432,7 +456,7 @@
     var lastP = series.points[series.points.length - 1];
     if (lastEl) {
       lastEl.innerHTML = fmtVal(kind, lastP[1]) + '<small>최신 ' +
-        (key === "m2_yoy" ? shortDate(lastP[0]).slice(0, 7) : shortDate(lastP[0])) + '</small>';
+        (sl.monthly ? shortDate(lastP[0]).slice(0, 7) : shortDate(lastP[0])) + '</small>';
     }
     var titleEl = $("chart-title");
     if (titleEl) titleEl.textContent = spec.title;

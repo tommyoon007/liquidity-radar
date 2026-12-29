@@ -548,6 +548,21 @@ h1 {
 }
 .seg-btn.small { min-height: 40px; padding: 0 12px; font-size: 12.5px; }
 
+/* 차트 지표 버튼 8개: 390px에서 4×2 두 줄 고정 (가로 스크롤·잘림 없음) */
+.chart-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.chart-controls .seg-btn {
+  min-width: 0;
+  padding: 0 2px;
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* 기간 버튼 10개: 390px에서 5×2 두 줄 고정 (가로 스크롤·잘림 없음) */
 .range-controls {
   display: grid;
