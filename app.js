@@ -588,7 +588,7 @@
     }
 
     s += '<path d="' + area + '" fill="url(#gArea)"/>';
-    s += '<path d="' + line + '" fill="none" stroke="' + spec.color + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+    s += '<path d="' + line + '" fill="none" stroke="' + spec.color + '" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>';
 
     // 데이터 포인트 마커 — 드문 시리즈(주간 1개월·월간 등)는 점을 선명히 표시
     var nPts = pts.length;
