@@ -653,7 +653,8 @@ h1 {
   transition: opacity 0.12s;
   max-width: calc(100% - 8px);
 }
-.chart-tip.show { opacity: 1; visibility: visible; pointer-events: auto; }
+.chart-tip.show { opacity: 1; visibility: visible; }
+.chart-tip.show.pin { pointer-events: auto; }
 .chart-tip .tip-main b {
   display: block;
   font-family: var(--mono);

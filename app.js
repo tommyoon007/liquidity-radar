@@ -669,6 +669,8 @@
       '<span>' + esc(dateTxt) + tags + '</span></div>' +
       '<button type="button" class="chart-tip-x" aria-label="말풍선 닫기">×</button>';
     tip.classList.add("show");
+    // 고정된 말풍선만 터치/클릭을 받는다(호버 미리보기가 마우스 포인터·탭을 가로채지 않도록)
+    tip.classList.toggle("pin", !!pinned);
     // 390px 좌우 가장자리를 절대 벗어나지 않게 클램핑(flip/clamp)
     var wrapW = wrap.clientWidth, wrapH = wrap.clientHeight;
     var tipW = tip.offsetWidth, tipH = tip.offsetHeight;
@@ -690,7 +692,7 @@
     chartPin.active = false; chartPin.pinned = false; chartPin.idx = -1;
     var wrap = $("chart-wrap");
     var tip = $("chart-tip");
-    if (tip) tip.classList.remove("show");
+    if (tip) { tip.classList.remove("show"); tip.classList.remove("pin"); }
     if (wrap) {
       var svg = wrap.querySelector("svg");
       if (svg) {
@@ -709,7 +711,11 @@
 
     wrap.addEventListener("pointerdown", function (e) {
       if (!chartGeom) return;
-      if (e.target && e.target.closest && e.target.closest(".chart-tip")) return;
+      if (e.target && e.target.closest && e.target.closest(".chart-tip")) {
+        // 고정된 말풍선 본체를 다시 탭하면 해제(× 버튼은 아래 click 핸들러가 처리)
+        if (!e.target.closest(".chart-tip-x")) hideChartTip();
+        return;
+      }
       if (e.pointerType === "mouse" && e.button !== 0) return;
       var idx = nearestIndex(e.clientX);
       if (idx < 0) return;
