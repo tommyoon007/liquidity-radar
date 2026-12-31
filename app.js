@@ -5,6 +5,7 @@
   var MODE = window.__LR_MODE__ || "web";
   var DATA_URL = "data/liquidity.json";
   var API_URL = "api/load";
+  var FULL_URL = "api/full";
   var LS_KEY = "lr_last_data_v1";
 
   var LV_COLORS = { 1: "#ef4444", 2: "#f97316", 3: "#eab308", 4: "#84cc16", 5: "#10b981" };
@@ -367,7 +368,9 @@
     view.classList.add("fade-in");
 
     renderChart(false);
-    if (!pointerBound) bindChartPointer();
+    // render()는 #view를 통째로 다시 그려 #chart-wrap이 새 요소가 되므로 매번 다시 연결한다
+    pointerBound = false;
+    bindChartPointer();
   }
 
   // ───────────────────────── 차트 ─────────────────────────
@@ -764,7 +767,9 @@
   // ───────────────────────── 데이터 로딩 ─────────────────────────
   function loadFromSource() {
     if (MODE === "mini") {
-      return fetch(API_URL, { cache: "no-store" }).then(function (r) {
+      // initialData(api/load)는 64KB 한도 때문에 요약 + 기본 시계열만 담고,
+      // 8개 전체 시계열은 api/full 에서 받는다 (새로고침·탭 복귀 때도 동일).
+      return fetch(FULL_URL, { cache: "no-store" }).then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
       });
@@ -816,27 +821,46 @@
     });
   }
 
+  function seriesComplete(data) {
+    if (!data || !data.series) return false;
+    return Object.keys(CH).every(function (k) {
+      return data.series[k] && data.series[k].points && data.series[k].points.length;
+    });
+  }
+
+  function sameSummary(a, b) {
+    if (!a || !b) return false;
+    return JSON.stringify(a.overall) === JSON.stringify(b.overall) &&
+      JSON.stringify(a.metrics) === JSON.stringify(b.metrics) &&
+      JSON.stringify(a.insights) === JSON.stringify(b.insights) &&
+      JSON.stringify(a.meta) === JSON.stringify(b.meta) &&
+      JSON.stringify(a.recessions) === JSON.stringify(b.recessions);
+  }
+
   function boot() {
     var view = $("view") || $("app");
     state.lastLoaded = Date.now();
 
     if (MODE === "mini" && window.initialData && window.initialData.metrics) {
       var initData = window.initialData;
-      var missingSeries = Object.keys(CH).some(function (k) {
-        return !initData.series || !initData.series[k] || !initData.series[k].points || !initData.series[k].points.length;
-      });
-      if (!missingSeries) {
-        render(initData);
-        return;
-      }
-      // 저장된 시작 데이터에 새 시계열이 빠져 있으면 바로 표시한 뒤 라이브 api/load로 갱신 시도
+      // 1) initialData(요약·지표 + 기본 시계열)로 화면을 즉시 그린다
       render(initData);
-      loadFromSource().then(function (data) {
-        if (!data || !data.metrics || !data.series) return;
-        state.fromCache = false;
-        state.lastLoaded = Date.now();
-        render(data);
-      }).catch(function () { /* 저장본 유지 */ });
+      // 2) 8개 전체 시계열은 백그라운드에서 api/full 로 받아 조용히 채운다
+      if (!seriesComplete(initData)) {
+        loadFromSource().then(function (data) {
+          if (!data || !data.metrics || !data.series) return;
+          state.lastLoaded = Date.now();
+          if (state.data && sameSummary(state.data, data) && seriesComplete(data)) {
+            // 요약·카드는 그대로 두고 state.data.series만 교체해 현재 차트를 다시 그린다
+            state.fromCache = false;
+            state.data.series = data.series;
+            renderChart();
+          } else {
+            state.fromCache = false;
+            render(data);
+          }
+        }).catch(function () { /* 저장본(요약 + 기본 차트) 유지 */ });
+      }
       return;
     }
     if (MODE === "mini" && window.initialData && window.initialData.error) {
